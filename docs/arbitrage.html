@@ -51,7 +51,7 @@
 
     <!-- 結果 -->
     <section id="app" class="hidden" role="tabpanel" aria-labelledby="tab-results">
-      <div class="bg-white rounded-lg shadow p-4 mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div class="bg-white rounded-lg shadow p-4 mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <label class="block text-sm">
           <span class="text-slate-500">実行日</span>
           <select id="run-select" class="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"></select>
@@ -69,6 +69,13 @@
           <span class="text-slate-500">店舗</span>
           <select id="store-select" class="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"></select>
         </label>
+        <label class="block text-sm">
+          <span class="text-slate-500">表示</span>
+          <select id="view-select" class="mt-1 w-full px-3 py-2 rounded-lg border border-slate-300 bg-white">
+            <option value="active">仕入候補</option>
+            <option value="hidden">非表示にした商品</option>
+          </select>
+        </label>
       </div>
 
       <div id="status" class="text-sm text-slate-500 pb-3" role="status"></div>
@@ -83,6 +90,7 @@
               <th class="px-3 py-2 font-medium text-right whitespace-nowrap">販売価格</th>
               <th class="px-3 py-2 font-medium text-right whitespace-nowrap">実質価格</th>
               <th class="px-3 py-2 font-medium text-right whitespace-nowrap">買取価格</th>
+              <th class="px-3 py-2 font-medium text-right whitespace-nowrap"><span class="sr-only">非表示の切り替え</span></th>
             </tr>
           </thead>
           <tbody id="result-tbody"></tbody>
