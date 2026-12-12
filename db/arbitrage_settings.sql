@@ -13,6 +13,13 @@ create table if not exists arbitrage_settings (
   updated_at  timestamptz not null default now()
 );
 
+-- 2026-12-12 追加 (既存テーブル用。再実行可): 結果ページの除外キーワード。
+-- 商品名にこの語を含む商品を、結果ページが自動で「非表示にした商品」の側に入れる (表示だけの設定。run は読まない)。
+-- config (jsonb) とは別の列なので、設定画面の保存や python -m arbitrage.run の検証には影響しない
+alter table arbitrage_settings
+  add column if not exists exclude_keywords text[] not null
+  default '{中古,訳あり,難あり,箱不良,開封,再生品}';
+
 alter table arbitrage_settings enable row level security;
 
 -- オーナーだけが SELECT / INSERT / UPDATE できる。DELETE は誰にも許可しない。

@@ -78,6 +78,22 @@
         </label>
       </div>
 
+      <details id="keyword-box" class="hidden bg-white rounded-lg shadow p-4 mb-4 text-sm">
+        <summary class="cursor-pointer text-slate-600">除外キーワード <span id="keyword-summary" class="text-slate-400"></span></summary>
+        <p class="text-slate-500 mt-2">
+          商品名にここの語を含む商品は、自動で「非表示にした商品」に入ります（どの実行日の結果にも効きます）。
+          空白・改行・読点で区切って入力します。「未開封」のように直前が「未」の場合は一致としません。
+          自動で非表示になった商品も「一覧に戻す」で個別に戻せます。
+        </p>
+        <textarea id="keyword-input" rows="2" maxlength="2000" placeholder="例: 中古 訳あり 難あり 箱不良 開封 再生品"
+                  class="mt-2 w-full px-3 py-2 rounded-lg border border-slate-300"></textarea>
+        <div class="mt-2 flex items-center gap-3">
+          <button id="keyword-save" type="button"
+                  class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white font-medium">保存</button>
+          <span id="keyword-message" class="text-slate-500" role="status"></span>
+        </div>
+      </details>
+
       <div id="status" class="text-sm text-slate-500 pb-3" role="status"></div>
 
       <div class="bg-white rounded-lg shadow overflow-x-auto">

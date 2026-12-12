@@ -99,6 +99,9 @@ alter table arbitrage_results add column if not exists premium_price int;
 -- 2026-12-12 追加 (既存テーブル用。再実行可): 仕入れない商品を結果ページの一覧から外す印。
 -- 非表示にした時刻 (null = 表示)。その run のその行だけが対象。run の保存 (upsert) はこの列を書かないので、再開しても消えない
 alter table arbitrage_results add column if not exists hidden_at timestamptz;
+-- 「一覧に戻す」を押した時刻 (null = 戻していない)。除外キーワード (arbitrage_settings.exclude_keywords) による
+-- 自動の非表示より優先する。非表示にするときは null に戻す
+alter table arbitrage_results add column if not exists unhidden_at timestamptz;
 -- 納期の表示 (商品ページの「○時までの注文で M/D〜M/D の間に発送予定」。確認した時点の文言。無ければ null)
 alter table arbitrage_results add column if not exists delivery_text text;
 
@@ -110,7 +113,7 @@ create index if not exists idx_arbitrage_results_run_rate
 -- 権限は SELECT だけを明示的に付け、ポリシーはオーナー用の 1 つだけ作る。
 --   anon / オーナー以外のログインユーザー → SELECT はできるが RLS で常に 0 件
 --   INSERT / UPDATE / DELETE → 権限もポリシーも無い (service_role だけが書ける)
---   例外: arbitrage_results.hidden_at だけはオーナーが UPDATE できる (下の「owner hide」)
+--   例外: arbitrage_results の hidden_at / unhidden_at だけはオーナーが UPDATE できる (下の「owner hide」)
 -- ------------------------------------------------------------
 alter table arbitrage_runs enable row level security;
 alter table arbitrage_results enable row level security;
@@ -128,8 +131,8 @@ create policy "owner read arbitrage_results"
   on arbitrage_results for select to authenticated
   using ((select is_arbitrage_owner()));
 
--- オーナーが書けるのは arbitrage_results.hidden_at だけ (列単位 GRANT。結果ページの「非表示」「一覧に戻す」)
-grant update (hidden_at) on arbitrage_results to authenticated;
+-- オーナーが書けるのは arbitrage_results の hidden_at / unhidden_at だけ (列単位 GRANT。結果ページの「非表示」「一覧に戻す」)
+grant update (hidden_at, unhidden_at) on arbitrage_results to authenticated;
 
 drop policy if exists "owner hide arbitrage_results" on arbitrage_results;
 create policy "owner hide arbitrage_results"
