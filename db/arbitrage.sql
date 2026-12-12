@@ -96,6 +96,12 @@ create table if not exists arbitrage_results (
 -- 2026-11-01 追加 (既存テーブル用。再実行可)
 alter table arbitrage_results add column if not exists premium_price int;
 
+-- 2026-12-12 追加 (既存テーブル用。再実行可): 仕入れない商品を結果ページの一覧から外す印。
+-- 非表示にした時刻 (null = 表示)。その run のその行だけが対象。run の保存 (upsert) はこの列を書かないので、再開しても消えない
+alter table arbitrage_results add column if not exists hidden_at timestamptz;
+-- 納期の表示 (商品ページの「○時までの注文で M/D〜M/D の間に発送予定」。確認した時点の文言。無ければ null)
+alter table arbitrage_results add column if not exists delivery_text text;
+
 create index if not exists idx_arbitrage_results_run_rate
   on arbitrage_results (run_id, profit_rate desc);
 
@@ -104,6 +110,7 @@ create index if not exists idx_arbitrage_results_run_rate
 -- 権限は SELECT だけを明示的に付け、ポリシーはオーナー用の 1 つだけ作る。
 --   anon / オーナー以外のログインユーザー → SELECT はできるが RLS で常に 0 件
 --   INSERT / UPDATE / DELETE → 権限もポリシーも無い (service_role だけが書ける)
+--   例外: arbitrage_results.hidden_at だけはオーナーが UPDATE できる (下の「owner hide」)
 -- ------------------------------------------------------------
 alter table arbitrage_runs enable row level security;
 alter table arbitrage_results enable row level security;
@@ -120,6 +127,15 @@ drop policy if exists "owner read arbitrage_results" on arbitrage_results;
 create policy "owner read arbitrage_results"
   on arbitrage_results for select to authenticated
   using ((select is_arbitrage_owner()));
+
+-- オーナーが書けるのは arbitrage_results.hidden_at だけ (列単位 GRANT。結果ページの「非表示」「一覧に戻す」)
+grant update (hidden_at) on arbitrage_results to authenticated;
+
+drop policy if exists "owner hide arbitrage_results" on arbitrage_results;
+create policy "owner hide arbitrage_results"
+  on arbitrage_results for update to authenticated
+  using ((select is_arbitrage_owner()))
+  with check ((select is_arbitrage_owner()));
 
 -- ============================================================
 -- kaitoriwiki の condition 修正 (上とは別に、1 回だけ実行)

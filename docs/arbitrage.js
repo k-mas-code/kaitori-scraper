@@ -8,6 +8,13 @@ const PAGE_SIZE = 1000;   // PostgREST の 1 リクエストあたりの上限
 const RESULT_COLUMNS = 'id,jan_code,item_name,category,store_id,store_name,item_url,sale_price,premium_price,coupon,' +
   'coupon_discount,points,points_total,capped_campaigns,effective_price,buyback_price,buyback_source,' +
   'buyback_date,profit,profit_rate,checked_at';
+// 仕入れない商品を一覧から外す印 (非表示にした時刻。null = 表示)。列は db/arbitrage.sql の 2026-12-12 追加分。
+// 未追加の DB でも一覧は読めるようにし、その間は非表示の操作を出さない
+const HIDDEN_COLUMN = 'hidden_at';
+// 納期の表示 (確認した時点の文言)。これも後から足した列で、古い run の行は null
+const DELIVERY_COLUMN = 'delivery_text';
+const UNDEFINED_COLUMN = '42703';   // PostgreSQL: 列が無い
+let optionalColumns = [HIDDEN_COLUMN, DELIVERY_COLUMN];   // DB に無いと分かった列は外していく
 
 // 検索ページ (index.html) は未ログインのまま使うので、ログイン情報の保存先を分ける。
 // 既定の保存先だと、ここでログインした後に検索ページもログイン状態で DB を読みに行き、
@@ -28,6 +35,7 @@ const $runSelect = $('run-select');
 const $minRate = $('min-rate');
 const $category = $('category-select');
 const $store = $('store-select');
+const $view = $('view-select');
 const $status = $('status');
 const $tbody = $('result-tbody');
 const $tabs = $('tabs');
@@ -60,7 +68,8 @@ let runStatusById = new Map();
 let liveTimer = null;
 let currentTab = 'results';
 
-let results = [];          // 選択中の実行の全結果 (利益率の高い順)
+let results = [];          // 選択中の実行の全結果 (利益率の高い順。非表示にした行も含む)
+let canHide = true;        // hidden_at 列があるか (無ければ非表示の操作を出さない)
 let loadToken = 0;         // 実行日を素早く切り替えたとき、古い応答を捨てるための番号
 
 // ---------- ログイン ----------
@@ -218,13 +227,15 @@ async function loadResults(runId, quiet = false) {
   if (!quiet) $status.textContent = '読み込み中…';
   const rows = [];
   for (let from = 0; ; from += PAGE_SIZE) {
-    const { data, error } = await supabase
-      .from('arbitrage_results')
-      .select(RESULT_COLUMNS)
-      .eq('run_id', runId)
-      .order('profit_rate', { ascending: false })
-      .order('id', { ascending: true })
-      .range(from, from + PAGE_SIZE - 1);
+    let { data, error } = await fetchResultPage(runId, from);
+    // 後から足した列が DB に無ければ (db/arbitrage.sql の追加分が未実行)、その列を外して読み直す
+    while (error?.code === UNDEFINED_COLUMN && optionalColumns.length) {
+      const missing = optionalColumns.find((c) => String(error.message).includes(c)) ?? optionalColumns[0];
+      console.warn(`arbitrage_results.${missing} が無いので外して読む (db/arbitrage.sql の追加分が未実行)`);
+      optionalColumns = optionalColumns.filter((c) => c !== missing);
+      canHide = optionalColumns.includes(HIDDEN_COLUMN);
+      ({ data, error } = await fetchResultPage(runId, from));
+    }
     if (token !== loadToken) return;
     if (error) {
       console.error('load results failed', error);
@@ -235,10 +246,22 @@ async function loadResults(runId, quiet = false) {
     if (data.length < PAGE_SIZE) break;
   }
   results = rows;
+  $view.disabled = !canHide;
+  if (!canHide) $view.value = 'active';
   fillFilter($category, 'すべてのカテゴリ', rows.map((r) => [r.category || '', r.category || '（不明）']));
   fillFilter($store, 'すべての店舗', rows.map((r) => [r.store_id, r.store_name || r.store_id]));
   renderTable();
   scheduleLiveRefresh(runId);
+}
+
+function fetchResultPage(runId, from) {
+  return supabase
+    .from('arbitrage_results')
+    .select([RESULT_COLUMNS, ...optionalColumns].join(','))
+    .eq('run_id', runId)
+    .order('profit_rate', { ascending: false })
+    .order('id', { ascending: true })
+    .range(from, from + PAGE_SIZE - 1);
 }
 
 // 実行中の run を見ている間だけ、LIVE_REFRESH_MS ごとに一覧 (件数・完了) と結果を読み直す。
@@ -283,22 +306,29 @@ function fillFilter($select, allLabel, pairs) {
   if (previous && counts.has(previous)) $select.value = previous;
 }
 
-for (const $el of [$minRate, $category, $store]) {
+for (const $el of [$minRate, $category, $store, $view]) {
   $el.addEventListener('input', renderTable);
 }
 
 function renderTable() {
   // 空欄は絞り込みなし (--min-profit で保存した赤字の商品も表示する)
   const minRate = $minRate.value.trim() === '' ? -Infinity : (Number($minRate.value) || 0) / 100;
+  const showHidden = $view.value === 'hidden';
+  const hiddenCount = results.filter((r) => r.hidden_at).length;
   const rows = results.filter((r) =>
+    Boolean(r.hidden_at) === showHidden &&
     Number(r.profit_rate) >= minRate &&
     ($category.value === '__all__' || (r.category || '') === $category.value) &&
     ($store.value === '__all__' || r.store_id === $store.value));
   const st = runStatusById.get(Number($runSelect.value));
   const live = st === 'running' ? '。実行中の途中結果 (30 秒ごとに更新)' : st === 'failed' ? '。中断した run の途中結果' : '';
-  $status.textContent = `${rows.length} 件を表示（全 ${results.length} 件、利益率の高い順${live}）`;
+  const scope = showHidden
+    ? `非表示にした ${hiddenCount} 件のうち ${rows.length} 件を表示`
+    : `${rows.length} 件を表示（全 ${results.length} 件${hiddenCount ? `、うち非表示 ${hiddenCount} 件` : ''}`;
+  $status.textContent = showHidden ? `${scope}（利益率の高い順${live}）` : `${scope}、利益率の高い順${live}）`;
+  const empty = showHidden ? '非表示にした商品はありません' : '条件に合う商品がありません';
   $tbody.innerHTML = rows.map(rowHtml).join('') ||
-    '<tr><td colspan="6" class="px-3 py-6 text-center text-slate-400">条件に合う商品がありません</td></tr>';
+    `<tr><td colspan="7" class="px-3 py-6 text-center text-slate-400">${empty}</td></tr>`;
 }
 
 function rowHtml(r) {
@@ -314,12 +344,59 @@ function rowHtml(r) {
       <td class="px-3 py-2">
         <div class="font-medium text-slate-700">${escapeHtml(r.item_name)}</div>
         <div class="text-xs text-slate-500">${escapeHtml(r.store_name || r.store_id)}${coupon}${capped}</div>
+        <div class="text-xs text-slate-500 mt-0.5">
+          <button type="button" class="jan-copy font-mono px-1.5 py-0.5 rounded border border-slate-200 hover:bg-slate-100" data-jan="${escapeHtml(r.jan_code)}" title="JAN コードをコピー">JAN ${escapeHtml(r.jan_code)}</button>
+          ${r.delivery_text ? `<span class="ml-1" title="商品ページを確認した時点 (${escapeHtml(formatDateTime(r.checked_at))}) の表示">納期: ${escapeHtml(r.delivery_text)}</span>` : ''}
+        </div>
       </td>
       <td class="px-3 py-2 text-right whitespace-nowrap">${yen(r.sale_price)}</td>
       <td class="px-3 py-2 text-right whitespace-nowrap">${yen(r.effective_price)}</td>
       <td class="px-3 py-2 text-right whitespace-nowrap">${yen(r.buyback_price)}
         <div class="text-xs text-slate-500">${escapeHtml(SOURCE_LABELS[r.buyback_source] || r.buyback_source)}</div></td>
+      <td class="px-3 py-2 text-right whitespace-nowrap">${hideButtonHtml(r)}</td>
     </tr>`;
+}
+
+function hideButtonHtml(r) {
+  if (!canHide) return '';
+  const label = r.hidden_at ? '一覧に戻す' : '非表示';
+  const title = r.hidden_at ? `${formatDateTime(r.hidden_at)} に非表示にした商品を、仕入候補の一覧に戻す` : '仕入れない商品として一覧から外す';
+  return `<button type="button" class="hide-btn px-2 py-1 rounded border border-slate-300 text-xs text-slate-600 hover:bg-slate-100 disabled:opacity-50" data-id="${r.id}" title="${escapeHtml(title)}">${label}</button>`;
+}
+
+// 非表示にする / 一覧に戻す。その run のその行だけが対象 (他の run の同じ商品には影響しない)。
+// 先に画面を書き換え、保存に失敗したら元に戻す
+async function toggleHidden(id) {
+  const r = results.find((x) => String(x.id) === String(id));
+  if (!r) return;
+  const before = r.hidden_at ?? null;
+  const after = before ? null : new Date().toISOString();
+  r.hidden_at = after;
+  ++loadToken;   // 読み込み途中の自動更新は、書き換え前の状態を持っているので捨てる
+  renderTable();
+  scheduleLiveRefresh(Number($runSelect.value));
+  // .select() で更新できた行を受け取る (権限が無いと、エラーにならず 0 行になる)
+  const { data, error } = await supabase
+    .from('arbitrage_results').update({ [HIDDEN_COLUMN]: after }).eq('id', r.id).select('id');
+  if (!error && data?.length === 1) return;
+  console.error('toggle hidden failed', error ?? '更新できた行が無い');
+  r.hidden_at = before;
+  renderTable();
+  $status.textContent = `${after ? '非表示にできませんでした' : '一覧に戻せませんでした'}。時間をおいてやり直してください。`;
+}
+
+// JAN コードを 1 クリックでコピーし、ボタンの表示で結果を知らせる
+async function copyJan($btn) {
+  const jan = $btn.dataset.jan;
+  let ok = true;
+  try {
+    await navigator.clipboard.writeText(jan);
+  } catch (e) {
+    console.error('copy jan failed', e);
+    ok = false;
+  }
+  $btn.textContent = ok ? 'コピーしました' : 'コピーできませんでした';
+  setTimeout(() => { if ($btn.isConnected) $btn.textContent = `JAN ${jan}`; }, 1200);
 }
 
 // 行を開くとポイント内訳とクーポンを表示
@@ -337,6 +414,10 @@ function toggleDetail($row) {
 }
 
 $tbody.addEventListener('click', (e) => {
+  const $hide = e.target.closest('.hide-btn');
+  if ($hide) { toggleHidden($hide.dataset.id); return; }
+  const $jan = e.target.closest('.jan-copy');
+  if ($jan) { copyJan($jan); return; }
   if (e.target.closest('a')) return;
   const $row = e.target.closest('.result-row');
   if ($row) toggleDetail($row);
@@ -359,7 +440,7 @@ function detailHtml(r) {
   const couponHtml = couponDetailHtml(r);
   return `
     <tr class="detail-row bg-slate-50 border-t border-slate-100">
-      <td colspan="6" class="px-3 py-3">
+      <td colspan="7" class="px-3 py-3">
         <div class="grid gap-4 sm:grid-cols-2">
           <div>
             <div class="text-xs font-semibold text-slate-500 mb-1">ポイント内訳（合計 ${number(r.points_total)} pt）</div>
