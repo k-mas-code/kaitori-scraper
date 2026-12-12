@@ -14,7 +14,11 @@ const HIDDEN_COLUMN = 'hidden_at';
 // 納期の表示 (確認した時点の文言)。これも後から足した列で、古い run の行は null
 const DELIVERY_COLUMN = 'delivery_text';
 const UNDEFINED_COLUMN = '42703';   // PostgreSQL: 列が無い
-let optionalColumns = [HIDDEN_COLUMN, DELIVERY_COLUMN];   // DB に無いと分かった列は外していく
+// 「一覧に戻す」を押した時刻。除外キーワードによる自動の非表示より優先する (戻した商品がまた隠れないように)
+const UNHIDDEN_COLUMN = 'unhidden_at';
+let optionalColumns = [HIDDEN_COLUMN, DELIVERY_COLUMN, UNHIDDEN_COLUMN];   // DB に無いと分かった列は外していく
+const MAX_KEYWORDS = 50;
+const MAX_KEYWORD_LENGTH = 30;
 
 // 検索ページ (index.html) は未ログインのまま使うので、ログイン情報の保存先を分ける。
 // 既定の保存先だと、ここでログインした後に検索ページもログイン状態で DB を読みに行き、
@@ -36,6 +40,11 @@ const $minRate = $('min-rate');
 const $category = $('category-select');
 const $store = $('store-select');
 const $view = $('view-select');
+const $keywordBox = $('keyword-box');
+const $keywordSummary = $('keyword-summary');
+const $keywordInput = $('keyword-input');
+const $keywordSave = $('keyword-save');
+const $keywordMessage = $('keyword-message');
 const $status = $('status');
 const $tbody = $('result-tbody');
 const $tabs = $('tabs');
@@ -70,6 +79,9 @@ let currentTab = 'results';
 
 let results = [];          // 選択中の実行の全結果 (利益率の高い順。非表示にした行も含む)
 let canHide = true;        // hidden_at 列があるか (無ければ非表示の操作を出さない)
+// 除外キーワード (arbitrage_settings.exclude_keywords)。商品名に含む行を自動で非表示の側に入れる。
+// 照合用に正規化した形で持つ。列が無い DB (db/arbitrage_settings.sql の追加分が未実行) では null のままで、欄も出さない
+let excludeKeywords = null;
 let loadToken = 0;         // 実行日を素早く切り替えたとき、古い応答を捨てるための番号
 
 // ---------- ログイン ----------
@@ -182,6 +194,7 @@ for (const [name, $btn] of Object.entries($tabButtons)) {
 // quiet: 自動更新。「読み込み中…」を出さず、読み込み中にユーザーが選び直した run を優先する
 async function loadRuns(selectRunId = null, quiet = false) {
   runsStale = false;
+  if (!quiet) loadKeywords();   // 結果の読み込みは待たせない (届いたら一覧を描き直す)
   if (!quiet) $status.textContent = '読み込み中…';
   const { data, error } = await supabase
     .from('arbitrage_runs')
@@ -234,6 +247,7 @@ async function loadResults(runId, quiet = false) {
       console.warn(`arbitrage_results.${missing} が無いので外して読む (db/arbitrage.sql の追加分が未実行)`);
       optionalColumns = optionalColumns.filter((c) => c !== missing);
       canHide = optionalColumns.includes(HIDDEN_COLUMN);
+      updateKeywordBox();
       ({ data, error } = await fetchResultPage(runId, from));
     }
     if (token !== loadToken) return;
@@ -314,9 +328,9 @@ function renderTable() {
   // 空欄は絞り込みなし (--min-profit で保存した赤字の商品も表示する)
   const minRate = $minRate.value.trim() === '' ? -Infinity : (Number($minRate.value) || 0) / 100;
   const showHidden = $view.value === 'hidden';
-  const hiddenCount = results.filter((r) => r.hidden_at).length;
+  const hiddenCount = results.filter(isHidden).length;
   const rows = results.filter((r) =>
-    Boolean(r.hidden_at) === showHidden &&
+    isHidden(r) === showHidden &&
     Number(r.profit_rate) >= minRate &&
     ($category.value === '__all__' || (r.category || '') === $category.value) &&
     ($store.value === '__all__' || r.store_id === $store.value));
@@ -357,11 +371,102 @@ function rowHtml(r) {
     </tr>`;
 }
 
+// ---------- 除外キーワード ----------
+// 照合は全角・半角と大文字・小文字を区別しない
+function normalizeText(s) { return String(s ?? '').normalize('NFKC').toLowerCase(); }
+
+// 入力欄の文字列 → キーワードの配列 (空白・改行・読点・カンマ区切り。重複と空は除く)
+function parseKeywords(text) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of String(text ?? '').split(/[\s,、，]+/)) {
+    const word = raw.trim().slice(0, MAX_KEYWORD_LENGTH);
+    const key = normalizeText(word);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(word);
+    if (out.length >= MAX_KEYWORDS) break;
+  }
+  return out;
+}
+
+// 商品名に含まれる最初の除外キーワードを返す (無ければ null)。
+// 直前が「未」の一致は数えない (「開封」で「未開封」を、「使用」で「未使用」を隠さないため)
+function matchedKeyword(itemName) {
+  if (!excludeKeywords?.length) return null;
+  const name = normalizeText(itemName);
+  for (const { word, key } of excludeKeywords) {
+    for (let at = name.indexOf(key); at !== -1; at = name.indexOf(key, at + 1)) {
+      if (at === 0 || name[at - 1] !== '未') return word;
+    }
+  }
+  return null;
+}
+
+// 非表示の側に入る行か: 手で非表示にした行、または除外キーワードに当たり「一覧に戻す」をしていない行
+function isHidden(r) {
+  if (r.hidden_at) return true;
+  if (r.unhidden_at || !keywordsUsable()) return false;
+  return matchedKeyword(r.item_name) !== null;
+}
+
+// キーワードで隠した行を戻すには unhidden_at 列が要るので、無い DB ではキーワードを使わない
+function keywordsUsable() {
+  return canHide && excludeKeywords !== null && optionalColumns.includes(UNHIDDEN_COLUMN);
+}
+
+function setKeywords(words) {
+  excludeKeywords = words.map((word) => ({ word, key: normalizeText(word) })).filter((k) => k.key);
+  $keywordInput.value = words.join(' ');
+  updateKeywordBox();
+}
+
+function updateKeywordBox() {
+  $keywordBox.classList.toggle('hidden', !keywordsUsable());
+  $keywordSummary.textContent = excludeKeywords?.length ? `（${excludeKeywords.length} 語: ${excludeKeywords.map((k) => k.word).join('、')}）` : '（未設定）';
+}
+
+async function loadKeywords() {
+  const { data, error } = await supabase
+    .from('arbitrage_settings').select('exclude_keywords').eq('singleton', true).maybeSingle();
+  if (error) {
+    // 列が無い (追加分の SQL が未実行) なら欄を出さないだけ。それ以外の失敗でも一覧は使えるようにする
+    if (error.code !== UNDEFINED_COLUMN) console.error('load exclude_keywords failed', error);
+    return;
+  }
+  setKeywords(Array.isArray(data?.exclude_keywords) ? data.exclude_keywords.filter((w) => typeof w === 'string') : []);
+  if (results.length) renderTable();
+}
+
+$keywordSave.addEventListener('click', async () => {
+  const words = parseKeywords($keywordInput.value);
+  $keywordSave.disabled = true;
+  $keywordMessage.textContent = '保存中…';
+  // 設定の行 (1 行) の exclude_keywords だけを書き換える。.select() で更新できた行を受け取る
+  const { data, error } = await supabase
+    .from('arbitrage_settings').update({ exclude_keywords: words }).eq('singleton', true).select('exclude_keywords');
+  $keywordSave.disabled = false;
+  if (error || data?.length !== 1) {
+    console.error('save exclude_keywords failed', error ?? '設定の行が無い');
+    $keywordMessage.textContent = error ? '保存できませんでした。時間をおいてやり直してください。'
+      : '保存できませんでした。先に「設定」タブで設定を一度保存してください。';
+    return;
+  }
+  setKeywords(data[0].exclude_keywords ?? words);
+  $keywordMessage.textContent = '保存しました。';
+  renderTable();
+});
+
 function hideButtonHtml(r) {
   if (!canHide) return '';
-  const label = r.hidden_at ? '一覧に戻す' : '非表示';
-  const title = r.hidden_at ? `${formatDateTime(r.hidden_at)} に非表示にした商品を、仕入候補の一覧に戻す` : '仕入れない商品として一覧から外す';
-  return `<button type="button" class="hide-btn px-2 py-1 rounded border border-slate-300 text-xs text-slate-600 hover:bg-slate-100 disabled:opacity-50" data-id="${r.id}" title="${escapeHtml(title)}">${label}</button>`;
+  const hidden = isHidden(r);
+  const label = hidden ? '一覧に戻す' : '非表示';
+  const keyword = hidden && !r.hidden_at ? matchedKeyword(r.item_name) : null;
+  const title = !hidden ? '仕入れない商品として一覧から外す'
+    : keyword ? `除外キーワード「${keyword}」で非表示になった商品を、仕入候補の一覧に戻す`
+      : `${formatDateTime(r.hidden_at)} に非表示にした商品を、仕入候補の一覧に戻す`;
+  const reason = keyword ? `<div class="text-xs text-slate-400 mb-1">キーワード「${escapeHtml(keyword)}」</div>` : '';
+  return `${reason}<button type="button" class="hide-btn px-2 py-1 rounded border border-slate-300 text-xs text-slate-600 hover:bg-slate-100 disabled:opacity-50" data-id="${r.id}" title="${escapeHtml(title)}">${label}</button>`;
 }
 
 // 非表示にする / 一覧に戻す。その run のその行だけが対象 (他の run の同じ商品には影響しない)。
@@ -369,20 +474,24 @@ function hideButtonHtml(r) {
 async function toggleHidden(id) {
   const r = results.find((x) => String(x.id) === String(id));
   if (!r) return;
-  const before = r.hidden_at ?? null;
-  const after = before ? null : new Date().toISOString();
-  r.hidden_at = after;
+  const before = { hidden_at: r.hidden_at ?? null, unhidden_at: r.unhidden_at ?? null };
+  const now = new Date().toISOString();
+  // 戻すときは unhidden_at を立てる (除外キーワードに当たる商品がまた隠れないように)。列が無い DB では hidden_at だけ書く
+  const hiding = !isHidden(r);
+  const after = { hidden_at: hiding ? now : null };
+  if (optionalColumns.includes(UNHIDDEN_COLUMN)) after.unhidden_at = hiding ? null : now;
+  Object.assign(r, after);
   ++loadToken;   // 読み込み途中の自動更新は、書き換え前の状態を持っているので捨てる
   renderTable();
   scheduleLiveRefresh(Number($runSelect.value));
   // .select() で更新できた行を受け取る (権限が無いと、エラーにならず 0 行になる)
   const { data, error } = await supabase
-    .from('arbitrage_results').update({ [HIDDEN_COLUMN]: after }).eq('id', r.id).select('id');
+    .from('arbitrage_results').update(after).eq('id', r.id).select('id');
   if (!error && data?.length === 1) return;
   console.error('toggle hidden failed', error ?? '更新できた行が無い');
-  r.hidden_at = before;
+  Object.assign(r, before);
   renderTable();
-  $status.textContent = `${after ? '非表示にできませんでした' : '一覧に戻せませんでした'}。時間をおいてやり直してください。`;
+  $status.textContent = `${hiding ? '非表示にできませんでした' : '一覧に戻せませんでした'}。時間をおいてやり直してください。`;
 }
 
 // JAN コードを 1 クリックでコピーし、ボタンの表示で結果を知らせる
