@@ -11,7 +11,10 @@ const RESULT_COLUMNS = 'id,jan_code,item_name,category,store_id,store_name,item_
 // 仕入れない商品を一覧から外す印 (非表示にした時刻。null = 表示)。列は db/arbitrage.sql の 2026-12-12 追加分。
 // 未追加の DB でも一覧は読めるようにし、その間は非表示の操作を出さない
 const HIDDEN_COLUMN = 'hidden_at';
+// 納期の表示 (確認した時点の文言)。これも後から足した列で、古い run の行は null
+const DELIVERY_COLUMN = 'delivery_text';
 const UNDEFINED_COLUMN = '42703';   // PostgreSQL: 列が無い
+let optionalColumns = [HIDDEN_COLUMN, DELIVERY_COLUMN];   // DB に無いと分かった列は外していく
 
 // 検索ページ (index.html) は未ログインのまま使うので、ログイン情報の保存先を分ける。
 // 既定の保存先だと、ここでログインした後に検索ページもログイン状態で DB を読みに行き、
@@ -224,11 +227,14 @@ async function loadResults(runId, quiet = false) {
   if (!quiet) $status.textContent = '読み込み中…';
   const rows = [];
   for (let from = 0; ; from += PAGE_SIZE) {
-    let { data, error } = await fetchResultPage(runId, from, canHide);
-    if (error?.code === UNDEFINED_COLUMN && canHide) {
-      console.warn('arbitrage_results.hidden_at が無い (db/arbitrage.sql の追加分が未実行)。非表示の操作を止める');
-      canHide = false;
-      ({ data, error } = await fetchResultPage(runId, from, false));
+    let { data, error } = await fetchResultPage(runId, from);
+    // 後から足した列が DB に無ければ (db/arbitrage.sql の追加分が未実行)、その列を外して読み直す
+    while (error?.code === UNDEFINED_COLUMN && optionalColumns.length) {
+      const missing = optionalColumns.find((c) => String(error.message).includes(c)) ?? optionalColumns[0];
+      console.warn(`arbitrage_results.${missing} が無いので外して読む (db/arbitrage.sql の追加分が未実行)`);
+      optionalColumns = optionalColumns.filter((c) => c !== missing);
+      canHide = optionalColumns.includes(HIDDEN_COLUMN);
+      ({ data, error } = await fetchResultPage(runId, from));
     }
     if (token !== loadToken) return;
     if (error) {
@@ -248,10 +254,10 @@ async function loadResults(runId, quiet = false) {
   scheduleLiveRefresh(runId);
 }
 
-function fetchResultPage(runId, from, withHidden) {
+function fetchResultPage(runId, from) {
   return supabase
     .from('arbitrage_results')
-    .select(withHidden ? `${RESULT_COLUMNS},${HIDDEN_COLUMN}` : RESULT_COLUMNS)
+    .select([RESULT_COLUMNS, ...optionalColumns].join(','))
     .eq('run_id', runId)
     .order('profit_rate', { ascending: false })
     .order('id', { ascending: true })
@@ -338,6 +344,10 @@ function rowHtml(r) {
       <td class="px-3 py-2">
         <div class="font-medium text-slate-700">${escapeHtml(r.item_name)}</div>
         <div class="text-xs text-slate-500">${escapeHtml(r.store_name || r.store_id)}${coupon}${capped}</div>
+        <div class="text-xs text-slate-500 mt-0.5">
+          <button type="button" class="jan-copy font-mono px-1.5 py-0.5 rounded border border-slate-200 hover:bg-slate-100" data-jan="${escapeHtml(r.jan_code)}" title="JAN コードをコピー">JAN ${escapeHtml(r.jan_code)}</button>
+          ${r.delivery_text ? `<span class="ml-1" title="商品ページを確認した時点 (${escapeHtml(formatDateTime(r.checked_at))}) の表示">納期: ${escapeHtml(r.delivery_text)}</span>` : ''}
+        </div>
       </td>
       <td class="px-3 py-2 text-right whitespace-nowrap">${yen(r.sale_price)}</td>
       <td class="px-3 py-2 text-right whitespace-nowrap">${yen(r.effective_price)}</td>
@@ -375,6 +385,20 @@ async function toggleHidden(id) {
   $status.textContent = `${after ? '非表示にできませんでした' : '一覧に戻せませんでした'}。時間をおいてやり直してください。`;
 }
 
+// JAN コードを 1 クリックでコピーし、ボタンの表示で結果を知らせる
+async function copyJan($btn) {
+  const jan = $btn.dataset.jan;
+  let ok = true;
+  try {
+    await navigator.clipboard.writeText(jan);
+  } catch (e) {
+    console.error('copy jan failed', e);
+    ok = false;
+  }
+  $btn.textContent = ok ? 'コピーしました' : 'コピーできませんでした';
+  setTimeout(() => { if ($btn.isConnected) $btn.textContent = `JAN ${jan}`; }, 1200);
+}
+
 // 行を開くとポイント内訳とクーポンを表示
 function toggleDetail($row) {
   const $next = $row.nextElementSibling;
@@ -392,6 +416,8 @@ function toggleDetail($row) {
 $tbody.addEventListener('click', (e) => {
   const $hide = e.target.closest('.hide-btn');
   if ($hide) { toggleHidden($hide.dataset.id); return; }
+  const $jan = e.target.closest('.jan-copy');
+  if ($jan) { copyJan($jan); return; }
   if (e.target.closest('a')) return;
   const $row = e.target.closest('.result-row');
   if ($row) toggleDetail($row);

@@ -64,6 +64,9 @@ def test_premium_price_is_used_as_purchase_price():
     upsell = StoreUpsell(p.store_id, D("0.14"), valid_from=date(2026, 10, 8))
     base = build_result(candidate, p, store, cfg(upsell), None, None)
     assert base["premium_price"] is None
+    assert base["delivery_text"] is None
+    assert build_result(candidate, replace(p, delivery_text="12/13〜12/14の間に発送予定"), store, cfg(upsell),
+                        None, None)["delivery_text"] == "12/13〜12/14の間に発送予定"
     member = replace(p, premium_price=p.price - 2200)       # 54,780 → 52,580
     assert member.purchase_price == p.price - 2200
     row = build_result(candidate, member, store, cfg(upsell), None, None)

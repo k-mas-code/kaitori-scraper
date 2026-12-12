@@ -200,6 +200,18 @@ def test_public_coupon_expiry_against_purchase_date():
     assert not coupon_expired(None, date(2026, 10, 11)) and not coupon_expired("期間限定", date(2026, 10, 11))
 
 
+def test_delivery_text_is_read_from_item_delivery():
+    assert page("joshin").delivery_text is None                      # fixture には無い
+    props = json.loads(json.dumps(FIXTURES["joshin"]["pageProps"]))
+    props["item"]["delivery"] = {"messageText": " 24時までの注文で12/17〜12/19の間に\n発送予定 "}
+    assert parse_item_page(props).delivery_text == "24時までの注文で12/17〜12/19の間に 発送予定"
+    for bad in (None, "", "   ", 123):
+        props["item"]["delivery"] = {"messageText": bad}
+        assert parse_item_page(props).delivery_text is None
+    props["item"]["delivery"] = None
+    assert parse_item_page(props).delivery_text is None
+
+
 def test_premium_price_is_read_only_when_cheaper_than_sale_price():
     props = json.loads(json.dumps(FIXTURES["joshin"]["pageProps"]))
     sale = props["item"]["applicablePrice"]

@@ -116,3 +116,51 @@ def test_mark_run_interrupted_and_delete_results_below():
                                  ("eq", "id", 7), ("eq", "status", "running")]
     db.delete_results_below(client, 7, -1000)
     assert client.queries[1] == [("table", "arbitrage_results"), ("delete",), ("eq", "run_id", 7), ("lt", "profit", -1000)]
+
+
+class _MissingColumnsTable:
+    """列が無い DB の代わり: missing の列を含む upsert は PGRST204 で失敗する"""
+
+    def __init__(self, missing):
+        self.missing, self.saved, self.calls = set(missing), [], 0
+
+    def upsert(self, batch, on_conflict=None):
+        self._batch = batch
+        return self
+
+    def execute(self):
+        self.calls += 1
+        for col in sorted(self.missing):
+            if any(col in row for row in self._batch):
+                raise RuntimeError(f"PGRST204 Could not find the '{col}' column of 'arbitrage_results'")
+        self.saved.extend(self._batch)
+
+
+class _MissingColumnsClient:
+    def __init__(self, missing):
+        self._table = _MissingColumnsTable(missing)
+
+    def table(self, name):
+        return self._table
+
+
+def test_upsert_results_drops_every_missing_optional_column():
+    from arbitrage import db
+    rows = [{"store_id": "s", "item_code": "a", "premium_price": 1, "delivery_text": "x", "profit": 5}]
+    client = _MissingColumnsClient({"premium_price", "delivery_text"})
+    assert db.upsert_results(client, 7, rows) == 1
+    assert client._table.saved == [{"store_id": "s", "item_code": "a", "profit": 5, "run_id": 7}]
+    assert client._table.calls == 3          # 2 列を 1 つずつ外してやり直す
+
+
+def test_upsert_results_raises_other_errors():
+    import pytest
+    from arbitrage import db
+
+    class Boom(_MissingColumnsTable):
+        def execute(self):
+            raise RuntimeError("PGRST204 Could not find the 'profit' column")
+    client = _MissingColumnsClient(set())
+    client._table = Boom(set())
+    with pytest.raises(RuntimeError):
+        db.upsert_results(client, 7, [{"store_id": "s", "item_code": "a", "profit": 5}])

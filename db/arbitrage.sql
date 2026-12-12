@@ -99,6 +99,8 @@ alter table arbitrage_results add column if not exists premium_price int;
 -- 2026-12-12 追加 (既存テーブル用。再実行可): 仕入れない商品を結果ページの一覧から外す印。
 -- 非表示にした時刻 (null = 表示)。その run のその行だけが対象。run の保存 (upsert) はこの列を書かないので、再開しても消えない
 alter table arbitrage_results add column if not exists hidden_at timestamptz;
+-- 納期の表示 (商品ページの「○時までの注文で M/D〜M/D の間に発送予定」。確認した時点の文言。無ければ null)
+alter table arbitrage_results add column if not exists delivery_text text;
 
 create index if not exists idx_arbitrage_results_run_rate
   on arbitrage_results (run_id, profit_rate desc);

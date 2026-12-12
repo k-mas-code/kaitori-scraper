@@ -104,6 +104,7 @@ def build_result(candidate: dict, page: ItemPage, store: Store, cfg: CampaignCon
         "item_url": candidate["item_url"],
         "sale_price": page.price,
         "premium_price": page.premium_price,   # LYP 会員限定価格。あればこれが計算に使った支払額 (sale_price は通常価格)
+        "delivery_text": page.delivery_text,   # 納期の表示 (確認した時点の文言。無ければ None)
         "coupon": used_coupon,
         "coupon_discount": used_discount,
         "points": best["points"],

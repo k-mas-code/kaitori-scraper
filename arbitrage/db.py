@@ -61,20 +61,22 @@ def upsert_results(client: Client, run_id: int, rows: list[dict]) -> int:
     payload = list(unique.values())
     for i in range(0, len(payload), BATCH_SIZE):
         batch = payload[i:i + BATCH_SIZE]
-        try:
-            client.table("arbitrage_results").upsert(batch, on_conflict=ON_CONFLICT).execute()
-        except Exception as e:
-            # 列が未追加 (db/arbitrage.sql の alter を実行していない) なら、その列を外して保存し、結果を失わない
-            missing = _missing_column(e, OPTIONAL_RESULT_COLUMNS)
-            if missing is None:
-                raise
-            logger.warning("arbitrage_results に列 %s が無いので外して保存する (db/arbitrage.sql を実行する)", missing)
-            payload = [{k: v for k, v in row.items() if k != missing} for row in payload]
-            client.table("arbitrage_results").upsert(payload[i:i + BATCH_SIZE], on_conflict=ON_CONFLICT).execute()
+        # 列が未追加 (db/arbitrage.sql の alter を実行していない) なら、その列を外して保存し、結果を失わない。
+        # 未追加の列が複数あっても 1 つずつ外してやり直す
+        for _ in range(len(OPTIONAL_RESULT_COLUMNS) + 1):
+            try:
+                client.table("arbitrage_results").upsert(payload[i:i + BATCH_SIZE], on_conflict=ON_CONFLICT).execute()
+                break
+            except Exception as e:
+                missing = _missing_column(e, OPTIONAL_RESULT_COLUMNS)
+                if missing is None or not any(missing in row for row in payload):
+                    raise
+                logger.warning("arbitrage_results に列 %s が無いので外して保存する (db/arbitrage.sql を実行する)", missing)
+                payload = [{k: v for k, v in row.items() if k != missing} for row in payload]
     return len(payload)
 
 
-OPTIONAL_RESULT_COLUMNS = ("premium_price",)   # 後から足した列。無い DB でも保存は続ける
+OPTIONAL_RESULT_COLUMNS = ("premium_price", "delivery_text")   # 後から足した列。無い DB でも保存は続ける
 
 
 def _missing_column(error: Exception, candidates: tuple[str, ...]) -> str | None:

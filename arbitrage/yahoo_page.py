@@ -65,6 +65,8 @@ class ItemPage:
     # LYPプレミアム会員限定価格 (税込)。ページは非会員には表示しないが item.premiumPrice に入っている。
     # 購入する端末は LYP 会員なので、あればこちらを支払額として計算する (purchase_price)
     premium_price: int | None = None
+    # 納期の表示 (item.delivery.messageText。例「24時までの注文で12/17〜12/19の間に発送予定」)。確認した時点の文言で、無ければ None
+    delivery_text: str | None = None
     props: dict = field(compare=False, repr=False, default_factory=dict)
 
     @property
@@ -116,6 +118,17 @@ def _premium_price(item: dict, price: int) -> int | None:
     return premium
 
 
+DELIVERY_TEXT_MAX = 200   # 店が自由に書ける文言ではないが、念のため長さを抑える
+
+
+def _delivery_text(item: dict) -> str | None:
+    delivery = item.get("delivery")
+    text = delivery.get("messageText") if isinstance(delivery, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        return None
+    return " ".join(text.split())[:DELIVERY_TEXT_MAX]
+
+
 def parse_item_page(props: dict) -> ItemPage:
     """pageProps → ItemPage。必須項目が無ければ PageFormatError"""
     item, seller, point = props.get("item"), props.get("seller"), props.get("point")
@@ -155,6 +168,7 @@ def parse_item_page(props: dict) -> ItemPage:
         has_variations=bool(item.get("individualItemList")),
         upsell_rate=upsell_pct / 100,
         premium_price=_premium_price(item, price),
+        delivery_text=_delivery_text(item),
         point_titles=tuple(row.get("title") or "" for row in current + conditional),
         props=props,
     )
