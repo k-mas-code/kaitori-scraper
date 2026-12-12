@@ -203,3 +203,15 @@ def test_select_rising_is_a_resume_condition_and_in_resume_command():
     args = parse_args(["--select", "rising", "--limit", "300"])
     assert (args.select, args.limit) == ("rising", 300)
     assert parse_args([]).select == "all"
+
+
+def test_pp_only_stores_keeps_only_pp_true():
+    import pytest
+    from arbitrage.run import pp_only_stores
+    from arbitrage.stores import StoreListError
+    mk = lambda sid, pp: Store(sid, sid, "家電", False, Decimal(0), Decimal("0.14"), pp=pp)
+    stores = StoreList({"p1": mk("p1", True), "n1": mk("n1", False), "u1": mk("u1", None)}, date(2026, 12, 13), None, "x.xlsx")
+    out = pp_only_stores(stores)
+    assert list(out.stores) == ["p1"] and out.run_date == stores.run_date
+    with pytest.raises(StoreListError):
+        pp_only_stores(StoreList({"n1": mk("n1", False)}, date(2026, 12, 13), None, "x.xlsx"))

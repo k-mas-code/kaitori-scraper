@@ -168,3 +168,12 @@ def test_price_cutoff_waits_for_coupon_that_becomes_usable_later():
 
 def test_top_genre_falls_back():
     assert top_genre({"genreCategory": {"name": "x"}}) == "x" and top_genre({}) is None
+
+
+def test_campaign_target_pp_only_applies_to_known_pp_stores():
+    from dataclasses import replace
+    c = Campaign(PointComponent("日曜", D("0.05")), "pp")
+    assert campaign_applies(c, replace(store(), pp=True), None)
+    assert campaign_applies(c, replace(store(), pp=True), [])          # ページに行が無くても付く
+    assert not campaign_applies(c, replace(store(), pp=False), None)
+    assert not campaign_applies(c, store(), ["日曜"])                   # 不明 (None) には付けない

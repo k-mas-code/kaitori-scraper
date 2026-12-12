@@ -8,6 +8,7 @@ const CAMPAIGN_TARGETS = [
   ['bsplus_good', 'ボーナスストアPlus枠かつ優良ストア'],
   ['good_store', '優良ストア'],
   ['page', '商品ページに行が出ている店'],
+  ['pp', 'PP 加入店 (プロモーションパッケージ)'],
   ['stores', '店IDを指定'],
 ];
 const COUPON_TARGETS = [['all', 'すべての店'], ['pp', 'PP 加入店 (モールクーポン)'], ['stores', '店IDを指定']];

@@ -81,6 +81,7 @@ Yahoo!ショッピングで買って買取店に売ると利益が出る商品�
 .venv/bin/python -m arbitrage.run --select rising --limit 300      # クイックサーチ: 買取価格が 7 日前より上がった JAN を値上がり順に 300 件 (約 30 分)
 .venv/bin/python -m arbitrage.run --min-buyback 5000 --max-buyback 60000   # 買取価格の範囲で対象を絞る
 .venv/bin/python -m arbitrage.run --category 家電 --category ゲーム      # 商品分類 (大分類) で対象を絞る (繰り返し可。名前は arbitrage/categories.py の GROUPS)
+.venv/bin/python -m arbitrage.run --pp-only                        # PP 加入店 (店舗リストの「PP加入」が ○) だけを対象にする (再開条件 meta に含める)
 .venv/bin/python -m arbitrage.run --stage api                      # 商品検索APIでの絞り込みまで
 .venv/bin/python -m arbitrage.run --min-profit -1000               # 1,000 円までの赤字も結果に載せる (既定は黒字のみ。下限 -5000)
 .venv/bin/python -m arbitrage.run --run-name NAME --stage save      # 新しい検索・確認はせず、確認済みの分だけ DB に保存 (途中経過を結果ページに出す)
@@ -117,7 +118,7 @@ Yahoo!ショッピングで買って買取店に売ると利益が出る商品�
 - ポイントの出どころ
   - ストアポイント (基本 1% + 上乗せ): 商品ページ。上乗せ率は専用項目が無く `totalPointRatio − 標準で付く各行の率の合計`
   - ボーナスストアPlus (+4% / +9%): 店舗リストの実行日の枠
-  - それ以外 (PayPay、LYP、日曜 +5% など): 設定の `common` / `campaigns`。対象ストア限定のものは `target: page` (商品ページの内訳にその行が出ている店)
+  - それ以外 (PayPay、LYP、日曜 +5% など): 設定の `common` / `campaigns`。対象ストア限定のものは `target: page` (商品ページの内訳にその行が出ている店)。PP 加入店限定のもの (プレミアムな日曜日など) は `target: pp` (店舗リストの「PP加入」が ○ の店。不明の店には付けない。page と違い購入予定日が今日でなくても判定できる)
   - **全体加算日の +2% / +3% は自動では付かない**。別々の上限を持つ独立したキャンペーンなので `campaigns` に `target: bsplus` (+2%) と `target: bsplus_good` (+3%、枠あり かつ 優良ストア) の 2 行で登録する (優良ストアには両方付く)。店舗リスト 1 行目の「+2」「+2/+3」表記は計算に使わない
 - 手持ちクーポン (`coupons.py`): 設定の `coupons` (定額 / 定率、最低購入額、対象店、有効期間)。対象 `target` は `all` / `stores` / `pp` (プロモーションパッケージ加入店。**モールクーポンはこれ**。店舗リスト xlsx「ポイント上乗せ調査」の「PP加入」列が ○ の店に `run.apply_pp_coupons` が展開する。列が無い古いリストや空欄の店は対象外。再開条件 meta.config は展開前の raw なので変わらない)。値引き額が販売価格以上になる商品には使わない。結果行の `coupon` は `source` が `manual` (手持ち) か `page` (ページの公開クーポン)
 - クーポン一覧: 確定判定で見つけたクーポンは、その商品に使えないものも含めて `data/arbitrage/{run名}/coupons.csv` に出力する (店舗 × クーポン単位)

@@ -5,7 +5,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from .buyback import Buyback
-from .config import (TARGET_ALL, TARGET_BSPLUS, TARGET_BSPLUS_GOOD, TARGET_GOOD_STORE, TARGET_PAGE,
+from .config import (TARGET_ALL, TARGET_BSPLUS, TARGET_BSPLUS_GOOD, TARGET_GOOD_STORE, TARGET_PAGE, TARGET_PP,
                      TARGET_STORES, Campaign, CampaignConfig, ManualCoupon)
 from .coupons import best_manual_discount, discount_upper_bound
 from .points import TAX_INCLUDED, PointComponent, optimistic_effective_price
@@ -34,6 +34,8 @@ def campaign_applies(campaign: Campaign, store: Store, page_titles: list[str] | 
         return any(campaign.page_title in title for title in page_titles)
     if target == TARGET_STORES:
         return store.store_id in campaign.store_ids
+    if target == TARGET_PP:
+        return store.pp is True   # 不明 (None) の店には付けない
     raise ValueError(f"未対応の target: {target!r}")
 
 

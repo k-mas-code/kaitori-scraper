@@ -166,12 +166,15 @@ def test_pp_coupon_resolves_to_pp_store_ids_and_matches_only_them():
     assert none[0].store_ids == () and manual_discount(none[0], "a-store", 10000) == 0
 
 
-def test_settings_accept_pp_target_for_coupons_only():
+def test_settings_accept_pp_target_for_coupons_and_campaigns():
     import pytest
     from arbitrage.config import ConfigError
     base = {"version": 1, "purchase_date": "2026-10-05", "common": [], "campaigns": [], "bsplus": {},
             "coupons": [{"name": "モール", "type": "percent", "value": 0.1, "target": "pp"}]}
     s = parse_settings(base)
     assert s.coupons[0].target == "pp" and s.coupons[0].store_ids == ()
+    # キャンペーンも pp を対象にできる (PP 加入店限定の企画)。クーポンに page は使えない
+    camp = parse_settings({**base, "coupons": [], "campaigns": [{"name": "x", "rate": 0.01, "target": "pp", "dates": ["2026-10-05"]}]})
+    assert camp.campaigns[0].target == "pp"
     with pytest.raises(ConfigError, match="target"):
-        parse_settings({**base, "coupons": [], "campaigns": [{"name": "x", "rate": 0.01, "target": "pp", "dates": ["2026-10-05"]}]})
+        parse_settings({**base, "coupons": [{"name": "モール", "type": "percent", "value": 0.1, "target": "page"}]})

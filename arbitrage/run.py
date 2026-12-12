@@ -62,6 +62,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--select", choices=SELECT_MODES, default=SELECT_ALL,
                    help=f"対象 JAN の選び方。all = 買取価格の範囲の全 JAN、rising = 買取価格が {PREV_DAYS} 日前より"
                         "上がった JAN だけ (クイックサーチ。--limit と組み合わせる)")
+    p.add_argument("--pp-only", action="store_true",
+                   help="プロモーションパッケージ加入店 (店舗リストの「PP加入」が ○ の店) だけを対象にする")
     p.add_argument("--date", type=date.fromisoformat, default=None,
                    help="実行日 YYYY-MM-DD (この日のボーナスストアPlus枠・キャンペーン・クーポンで計算する)。"
                         "既定は設定の購入予定日 (purchase_date)")
@@ -207,6 +209,15 @@ def load_settings(config_file: Path | None) -> tuple[Settings, str]:
         raise ConfigError(f"Supabase の設定: {e}") from e
 
 
+def pp_only_stores(stores: StoreList) -> StoreList:
+    """--pp-only: 店舗リストを PP 加入店 (pp が True) だけにする。不明 (None) の店は外す"""
+    kept = {sid: s for sid, s in stores.stores.items() if s.pp is True}
+    if not kept:
+        raise StoreListError("--pp-only: PP 加入店が店舗リストに 1 件も無い (「PP加入」列が無い古いリスト?)")
+    logger.info("--pp-only: PP 加入 %d 店だけを対象にする (%d 店を外した)", len(kept), len(stores.stores) - len(kept))
+    return replace(stores, stores=kept)
+
+
 def apply_pp_coupons(cfg: CampaignConfig, stores: StoreList) -> CampaignConfig:
     """target=pp (プロモーションパッケージ加入店) のクーポンを、店舗リストの PP 加入店に展開する。
     meta (再開条件) は cfg.raw なので、展開しても再開条件は変わらない"""
@@ -314,6 +325,8 @@ def _main(argv: list[str] | None, clock: Clock, stack: contextlib.ExitStack) -> 
         run_date = args.date or settings.purchase_date
         cfg_active = active_config(settings, run_date)
         stores = load_stores(run_date)
+        if args.pp_only:
+            stores = pp_only_stores(stores)
         cfg = apply_pp_coupons(cfg_active, stores)   # target=pp のクーポンを PP 加入店に展開 (表示用には展開前を残す)
     except (ConfigError, StoreListError) as e:
         logger.error("%s", e)
@@ -347,7 +360,11 @@ def _main(argv: list[str] | None, clock: Clock, stack: contextlib.ExitStack) -> 
             "config": cfg.raw, "store_list": stores.source_file}
     if args.select != SELECT_ALL:
         meta["select"] = args.select
+    if args.pp_only:   # 候補になる店が変わるので再開条件に含める (付けないときはキーを置かず、古い run と合う)
+        meta["pp_only"] = True
     previous = state.load_meta()
+    if previous is not None and previous.get("pp_only") and not args.pp_only:
+        meta["pp_only"] = False   # --pp-only で始めた run を、付けずに続けない (下の条件の照合で止める)
     if (previous is not None and args.request_id is not None and args.run_name is None
             and any(previous.get(k) != v for k, v in meta.items())):
         # 結果ページからの依頼では --run-name を付けられない。同じ日に設定を変えて実行し直したときは、
