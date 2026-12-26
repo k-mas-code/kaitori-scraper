@@ -8,7 +8,7 @@
 |---|---|---|
 | 買取商店 (kaitorishouten-co.jp) | `scraper.py` | `output/kaitorishouten_{YYYYMMDD}.json` |
 | 買取ルデヤ (kaitori-rudeya.com) | `rudeya_scraper.py` | `output/rudeya_{YYYYMMDD}.json` |
-| 買取wiki (kaitori.wiki) | `kaitoriwiki_scraper.py` | `output/kaitoriwiki_{YYYYMMDD}.json` |
+| 買取wiki (kaitori.wiki、2026-12-26 から巡回停止) | `kaitoriwiki_scraper.py` | `output/kaitoriwiki_{YYYYMMDD}.json` |
 
 ## アーキテクチャ
 
@@ -16,7 +16,6 @@
 GitHub Actions (毎日12:00 JST)
   ├─ scraper.py             → Supabase (products / price_history)
   ├─ rudeya_scraper.py      → Supabase (products / price_history)
-  ├─ kaitoriwiki_scraper.py → Supabase (products / price_history)
   └─ output/*.json          → Artifact (30日保持)
 
 GitHub Pages (静的サイト)

@@ -42,14 +42,7 @@ jobs:
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
         run: python rudeya_scraper.py
 
-      - name: Scrape kaitoriwiki
-        id: kaitoriwiki
-        # 1サイトが失敗しても残りは実行する (最後の Check ステップでジョブを失敗させる)
-        continue-on-error: true
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
-        run: python kaitoriwiki_scraper.py
+      # kaitori.wiki は 403 で拒否されるため巡回を止めている (2026-12-26)。スクレイパー本体 (kaitoriwiki_scraper.py) は残してある
 
       - name: Upload JSON snapshots as artifact
         uses: actions/upload-artifact@v7
@@ -59,9 +52,8 @@ jobs:
           retention-days: 30
 
       - name: Fail job if any scraper failed
-        if: steps.kaitorishouten.outcome != 'success' || steps.rudeya.outcome != 'success' || steps.kaitoriwiki.outcome != 'success'
+        if: steps.kaitorishouten.outcome != 'success' || steps.rudeya.outcome != 'success'
         run: |
           echo "kaitorishouten: ${{ steps.kaitorishouten.outcome }}"
           echo "rudeya:         ${{ steps.rudeya.outcome }}"
-          echo "kaitoriwiki:    ${{ steps.kaitoriwiki.outcome }}"
           exit 1

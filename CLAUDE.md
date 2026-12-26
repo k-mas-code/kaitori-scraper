@@ -8,7 +8,6 @@
 GitHub Actions (毎日12:00 JST)
   ├─ scraper.py             → Supabase (products / price_history)
   ├─ rudeya_scraper.py      → Supabase (products / price_history)
-  ├─ kaitoriwiki_scraper.py → Supabase (products / price_history)
   └─ output/*.json          → Artifact (30日保持)
 
 GitHub Pages (docs/)
@@ -55,6 +54,7 @@ GitHub Pages (docs/)
 - **約3,200件 / 約6分**
 
 ### kaitori.wiki (`kaitoriwiki_scraper.py`)
+- **2026-12-26 から巡回停止**: サイト側に 403 で拒否されるため `scrape.yml` から外した。スクレイパー本体と手動実行用の `scrape_kaitoriwiki_only.yml` は残してある (手動で実行しない限りアクセスしない)。以下は停止前の仕様
 - ハブサイト: 商品URLは外部サブドメイン (`iphonekaitori.tokyo` / `gamekaitori.jp` / `kadenkaitori.tokyo` / `pckaitori.tokyo` / `ipadkaitori.jp` / `camerakaitori.tokyo` / `cosmekaitori.jp`)
 - 商品データ自体は kaitori.wiki の検索ページ上で完結。**2種類の一覧を巡回して合算**する (約406ページ / 約17分 / 約12,000件)
   - `/search/{page}/name/all` (絞り込みなし, 約222ページ): 5万円超も出る。ただし**サイト側の並び順が不安定**で、約150ページ目以降に既出商品が再掲され、その分 5万円以下の約2,000件が一度も出てこない (何度巡回しても同じ結果。2026-10-04 調査)
@@ -127,6 +127,8 @@ Yahoo!ショッピングで買って買取店に売ると利益が出る商品�
 - 非表示 (結果ページ): 仕入れない商品は行の「非表示」で一覧から外せる。`arbitrage_results.hidden_at` (非表示にした時刻。null = 表示) に持ち、**その run のその行だけ**が対象 (他の run の同じ商品には引き継がない)。「表示」を「非表示にした商品」に切り替えると一覧を見られ、「一覧に戻す」で戻せる。オーナーが書けるのはこの列だけ (列単位 GRANT + UPDATE ポリシー)。run の保存 (upsert) はこの列を書かないので、途中保存・再開でも消えない。列が無い DB (`db/arbitrage.sql` の 2026-12-12 追加分が未実行) では操作を出さず、一覧は従来どおり読める
 
 - 除外キーワード (結果ページ): 結果タブの「除外キーワード」欄で編集 → `arbitrage_settings.exclude_keywords` (text[]。`config` とは別の列で、run は読まない)。商品名 (NFKC・小文字化して照合) に含む行を、結果ページが**表示のときに**非表示の側へ入れる (DB の行は書き換えない。どの run にも効く)。直前が「未」の一致は数えない (「開封」で「未開封」を隠さない)。キーワードで隠れた行も「一覧に戻す」で戻せる: `arbitrage_results.unhidden_at` (戻した時刻) を立て、これがキーワードより優先する。判定は `hidden_at` あり → 非表示 / `unhidden_at` あり → 表示 / それ以外はキーワード次第。列が無い DB (`db/arbitrage.sql` / `db/arbitrage_settings.sql` の 2026-12-12 追加分が未実行) では欄を出さない
+
+- 表示件数 (結果ページ): 仕入候補は絞り込んだ後の利益率上位 200 件だけを出す (`arbitrage.js` の `MAX_ROWS`)。DB には全件あり、非表示にすると次の順位の商品が繰り上がる。実行中の run も同じ (30 秒ごとの自動更新)。「非表示にした商品」は全件出す
 
 - JAN と納期 (結果ページ): 各行に JAN コードを出し、押すとコピーする。納期は商品ページの `item.delivery.messageText` (例「24時までの注文で12/17〜12/19の間に発送予定」) を `ItemPage.delivery_text` → `arbitrage_results.delivery_text` に保存して行に出す。**確認した時点の文言**で、購入予定日のものではない。列を足す前の run の行は null (表示なし)。列が無い DB では `db.upsert_results` がその列を外して保存する (`OPTIONAL_RESULT_COLUMNS`)
 
@@ -238,7 +240,7 @@ python scraper.py
 
 | ファイル | 用途 |
 |---|---|
-| `.github/workflows/scrape.yml` | 本番。毎日12:00JST + workflow_dispatch (3スクレイパーを順次実行) |
+| `.github/workflows/scrape.yml` | 本番。毎日12:00JST + workflow_dispatch (kaitorishouten / rudeya を順次実行) |
 | `.github/workflows/db_test.yml` | Supabase接続テスト（テストレコード upsert→select→delete） |
 | `.github/workflows/scrape_rudeya_only.yml` | rudeya のみ手動実行（kaitorishouten スキップで時短検証用） |
 | `.github/workflows/scrape_kaitoriwiki_only.yml` | kaitoriwiki のみ手動実行（検証用） |
