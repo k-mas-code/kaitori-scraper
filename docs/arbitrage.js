@@ -4,6 +4,7 @@ import { createResearch } from './arbitrage-research.js';
 import { createStores } from './arbitrage-stores.js';
 
 const SOURCE_LABELS = { kaitorishouten: '買取商店', rudeya: '買取ルデヤ', kaitoriwiki: '買取wiki' };
+const MAX_ROWS = 200;      // 仕入候補の一覧に出す件数の上限 (絞り込んだ後の、利益率の高い順)
 const PAGE_SIZE = 1000;   // PostgREST の 1 リクエストあたりの上限
 const RESULT_COLUMNS = 'id,jan_code,item_name,category,store_id,store_name,item_url,sale_price,premium_price,coupon,' +
   'coupon_discount,points,points_total,capped_campaigns,effective_price,buyback_price,buyback_source,' +
@@ -329,16 +330,19 @@ function renderTable() {
   const minRate = $minRate.value.trim() === '' ? -Infinity : (Number($minRate.value) || 0) / 100;
   const showHidden = $view.value === 'hidden';
   const hiddenCount = results.filter(isHidden).length;
-  const rows = results.filter((r) =>
+  const matched = results.filter((r) =>
     isHidden(r) === showHidden &&
     Number(r.profit_rate) >= minRate &&
     ($category.value === '__all__' || (r.category || '') === $category.value) &&
     ($store.value === '__all__' || r.store_id === $store.value));
+  // results は利益率の高い順。非表示の一覧は、戻す商品を探せるように全件出す
+  const rows = showHidden ? matched : matched.slice(0, MAX_ROWS);
+  const cut = matched.length > rows.length ? `${matched.length} 件のうち上位 ` : '';
   const st = runStatusById.get(Number($runSelect.value));
   const live = st === 'running' ? '。実行中の途中結果 (30 秒ごとに更新)' : st === 'failed' ? '。中断した run の途中結果' : '';
   const scope = showHidden
     ? `非表示にした ${hiddenCount} 件のうち ${rows.length} 件を表示`
-    : `${rows.length} 件を表示（全 ${results.length} 件${hiddenCount ? `、うち非表示 ${hiddenCount} 件` : ''}`;
+    : `${cut}${rows.length} 件を表示（全 ${results.length} 件${hiddenCount ? `、うち非表示 ${hiddenCount} 件` : ''}`;
   $status.textContent = showHidden ? `${scope}（利益率の高い順${live}）` : `${scope}、利益率の高い順${live}）`;
   const empty = showHidden ? '非表示にした商品はありません' : '条件に合う商品がありません';
   $tbody.innerHTML = rows.map(rowHtml).join('') ||
